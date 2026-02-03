@@ -1,0 +1,402 @@
+---
+title: "POLI784 SP26 Lab - Week 4: Resampling for statistical inference"
+author: "Sayman J. Rohleder-Stribl"
+date: today
+format: html
+---
+
+```{r setup, include=FALSE}
+# set output options for rendered file
+knitr::opts_chunk$set(
+  eval = TRUE, # evaluate code in rendered output
+  echo = TRUE, # show code in rendered output
+  include = TRUE, # include output in rendered output
+  message = FALSE, # hide messages in rendered output
+  warning = FALSE, # hide warnings in rendered output
+  error = FALSE, # hide errors in rendered output
+  cache = FALSE, # do not cache results between renders
+  tidy = FALSE, # do not reformat code
+  collapse = TRUE, # collapse code and console output in rendered output
+  comment = ">>>" # prefix for console output lines in rendered output
+)
+
+# install packages (if not already present)
+if (!require("styler")) install.packages("styler")
+if (!require("tidyverse")) install.packages("tidyverse")
+
+# load packages into session
+library(tidyverse)
+```
+
+## Sources
+
+The content of this lab is based on prior labs and code by:
+
+- Matías Tarillo
+
+Source materials for this lab include:
+
+- Aronow & Middleton (2013): <https://joelmidd.github.io/papers/AronowMiddleton_A%20class%20of%20unbiased%20estimators.pdf>
+
+## ATE & associated variance estimators
+
+Today's lab will focus on using resampling techniques for variance estimation and hypothesis testing. The two methods that you have read about and that we will be discussing in lecture are Fisher's randomization test (a.k.a. FRT or Fisher's Exact P-Values) and bootstrapping. However, to compute the variance of an estimator or test hypotheses based on an empirical estimate, we first need to talk about estimators themselves.
+
+So far this semester, we have mostly been talking about using the difference-in-means estimator (i.e., $\hat\tau_{DIM}$) as an unbiased estimator of the average treatment effect (given certain identification assumptions). While the DIM estimator of the ATE is elegant and unbiased under both simple (i.e., Bernoulli) and complete random assignment, it is not the only consistent ATE estimator used in experimental analysis. In fact, there are (at least) three estimators that are commonly employed for estimating the ATE in design-based studies: the Neyman (a.k.a. DIM), the Horvitz-Thompson (HT), and the Hajek (HA) estimator. Since each of these has its advantages and disadvantages, we'll cover them in turn below. The main thing to keep in mind here is that these different estimators vary in their bias (i.e., how close their *average* point estimate is to the true estimand) and efficiency (i.e., how large the variances for their point estimates are) when estimating the ATE, and that depending on the circumstances we may prefer one over the other based on these two dimensions of their performance.
+
+### Neyman / DIM estimator
+
+Let's begin with the classic Neyman / DIM estimator for the ATE, (the sample analogue of) which is canonically defined as ...
+
+$$\hat\tau_{DIM} = \frac{1}{N_t} \sum_{i: D_i=1} Y_i - \frac{1}{N_c} \sum_{i: D_i=0} Y_i$$
+
+... where $N_t$ and $N_c$ are the number of units in the sample in treatment and control, respectively. This estimator is unbiased under both Bernoulli and complete random assignment, although it is biased under other ignorable treatment assignment mechanisms, including stratified and clustered assignment. It also is not necessarily the most efficient estimator at our disposal. Under Bernoulli and complete random assignment, the associated Neyman variance estimator is given by ...
+
+$$ \widehat{\mathbb{V}[\hat\tau_{DIM}]}^{\text{Neyman}} = \frac{s_c^2}{N_c} + \frac{s_t^2}{N_t} $$
+
+... where ...
+
+$$ s_c^2 = \frac{1}{N_c - 1} \sum_{i: D_i=0} (Y_i - \bar{Y}_c)^2 $$
+
+... and ...
+
+$$ s_t^2 = \frac{1}{N_t - 1} \sum_{i: D_i=1} (Y_i - \bar{Y}_t)^2 $$
+
+... are the sampling variance of $Y_i$ in the control and treatment group, respectively. This variance estimator is unbiased if the treatment effect is additive and constant (an unlikely assumption in many practical cases) and conservative otherwise. A conservative variance estimator is the next best thing to an unbiased one, as we would rather err on the side of caution when making inferences about our estimates to avoid creating false positive results.
+
+### Horvitz-Thompson estimator 
+
+Besides the DIM estimator, another commonly used ATE estimator is the Horvitz-Thompson (HT) estimator, (the sample analogue of) which is defined as ...
+
+$$\hat\tau_{HT} = \frac{1}{N} \sum_{i=1}^N \left( \frac{D_i Y_i}{\pi_i} - \frac{(1 - D_i) Y_i}{1 - \pi_i} \right)$$
+
+... where $\pi_i$ is the probability of unit $i$ being assigned to treatment. If the true propensity score $\pi_i$ is known for all $i$ (which is the case in classical experiments, where the researcher controls the assignment mechanism), this estimator is unbiased under *all* ignorable treatment assignment mechanisms. Once again, however, it is not necessarily the most efficient estimator available, which means that we may prefer others to it if their variances are appreciably lower -- even if those other estimators are biased!
+
+The associated Neyman variance estimator for the HT estimator under Bernoulli and complete random assignment is given by ...
+
+$$ \widehat{\mathbb{V}[\hat\tau_{HT}]}^{\text{Neyman}} = \frac{1}{N\pi} \frac{\sum_{i=1}^{N} D_i Y_i^2}{N\pi} + \frac{1}{N(1-\pi)} \frac{\sum_{i=1}^{N} (1-D_i) Y_i^2}{N(1-\pi)} $$
+
+... which is once again conservative unless the treatment effect is additive and constant.
+
+### Hajek estimator
+
+Finally, a third commonly used ATE estimator is the Hajek (HA) estimator, (the sample analogue of) which is defined as ...
+
+$$\hat\tau_{HA} = \frac{\sum_{i=1}^{N} D_i Y_i / \pi_i}{\sum_{i=1}^{N} D_i / \pi_i} - \frac{\sum_{i=1}^{N} (1 - D_i) Y_i / (1 - \pi_i)}{\sum_{i=1}^{N} (1 - D_i) / (1 - \pi_i)} $$
+
+... and which really is just a normalized version of the HT estimator. Notice that all this estimator does is take the two terms inside of the summation operator of the HT estimator and divide them by the sum of the inverse propensity scores for the treated and control units, respectively. Given that this estimator is a ratio estimator, it is biased under treatment assignment mechanisms other than Bernoulli with $p_i = p, \forall i$ and complete random assignment, but it is more efficient than, for example, the HT estimator (especially if some of the propensity scores $p_i$ are close to 0 or 1), which makes it a popular choice in practice regardless. The associated Neyman variance estimator for the HA estimator under Bernoulli and complete random assignment is given by ...
+
+$$ \widehat{\mathbb{V}[\hat\tau_{HA}]}^{\text{Neyman}} = \frac{s_c^2}{N_c} + \frac{s_t^2}{N_t} $$
+
+... which, as you will notice, is identical to the Neyman variance estimator for the DIM estimator above.
+
+Interestingly (and as the above overlap between the Neyman variance estimator for the DIM and HA ATE estimators might hint at), given the correct circumstances, the point estimates of some or all of the above estimators for the ATE are numerically identical -- but you'll get a chance to discover that for yourself on the problem set. For now, all you need to know is that these different estimators exist, that -- depending on the treatment assignment mechanism -- they may or may not differ in their bias and efficiency, and that your choice of estimator depends on the context of your analysis and the properties you care about most.
+
+## EXERCISE: Fisher's randomization test
+
+Having discussed the formal definitions and some of the properties of the above estimators, let's focus on the Neyman / DIM estimator for the rest of the lab. Although we can use the above variance estimators to compute the approximate variance of each of the ATE estimators and, therefore, construct confidence intervals around their point estimates, using this analytical approach to variance estimation isn't always feasible in practice. Not only can analytical variance calculations get quite convoluted (especially for complex designs), but the resulting confidence intervals may also perform poorly under various circumstances. Alternatively, we can estimate the variance of estimators and confidence intervals of point estimates using simulation-based resampling techniques. Not only does this allow us to estimate variances and CIs when there are no analytical options available, but these resampling-based variance estimates and CIs are sometimes even more efficient than their analytical counterparts.
+
+First, let's draw on the DIM ATE estimator to conduct Fisher's randomization test (FRT) to test the sharp null hypothesis of no treatment effect for all $i$ in a simulated dataset. (Remember, although we are using *simulated* data in this lab, the whole point of randomization inference is that it can be conducted on *real* datasets -- this is something you can actually use for empirical research, not *just* an illustrative exercise!) For this exercise, we need to simulate potential and observed outcomes:
+
+```{r ate-data}
+# set seed for reproducibility
+set.seed(42)
+
+# define constants & initialize dataframe
+N <- 1000
+prob <- 0.7
+df <- data.frame(
+  ID = 1:N,
+  D = NA,
+  TAU = NA,
+  Y0 = NA,
+  Y1 = NA,
+  Y = NA
+)
+
+# simulate data
+df$D <- rbinom(
+  n = N,
+  size = 1,
+  prob = prob
+)
+df$Y0 <- rnorm(
+  n = N,
+  mean = 60,
+  sd = 10
+)
+df$TAU <- rnorm(
+  n = N,
+  mean = 5,
+  sd = 2
+)
+df$Y1 <- df$Y0 + df$TAU
+df$Y <- ifelse(
+  test = df$D == 1,
+  yes = df$Y1,
+  no = df$Y0
+)
+
+```
+
+Now that we have the necessary variables, let's estimate the ATE using $\hat\tau_{DIM}$:
+
+- compute the *true* ATE in the sample
+- compute an ATE estimate using the difference-in-means estimator
+- compute an estimate of the variance of the ATE estimate using the Neyman variance estimator
+- compute the asymptotic 95% CIs of the DIM ATE estimate using the analytical approach based on the Neyman variance estimate and critical values
+
+Computing the Neyman variance estimate can be done the simple or the hard way. Should you (or `GitHub Copilot`) know the simple way to do it, I would still recommend doing it the hard way as well anyway -- i.e., transcribing the formal definition of $\widehat{\mathbb{V}[\hat\tau_{DIM}]}^{\text{Neyman}}$ provided above into `R` code. It's a skill to build (LLMs still get this wrong a little too often for my liking, and you'd have to be able to validate their output anyway ...) and really helps you internalize what is actually going on under the hood. (If `Copilot` writes it out for you, that's fine -- although you may choose to turn it off, or reject its suggestions, for this. But if it does write it out for you, definitely make sure to thoroughly validate what it generates!)
+
+```{r ate-estimators}
+# compute true ATE
+ATE_TRUE <- ...
+
+# compute ATE estimate using DIM estimator
+ATE_DIM <- ...
+
+# compute Neyman variance estimate the simple way
+ATE_DIM_VAR <- (var(df$Y[df$D == 0]) / sum(1 - df$D)) + (var(df$Y[df$D == 1]) / sum(df$D))
+
+# compute Neyman variance estimate the hard way
+Nc <- ...
+Nt <- ...
+sc2 <- ...
+st2 <- ...
+ATE_DIM_VAR2 <- ...
+
+# check if the two variance estimates are identical
+ATE_DIM_VAR == ATE_DIM_VAR2
+
+# compute 95% CI for DIM ATE estimate
+ATE_DIM_CILOWER <- ...
+ATE_DIM_CIUPPER <- ...
+
+# print results to console
+cat(
+  "The true ATE is ", ATE_TRUE,
+  ", the DIM ATE estimate is ", ATE_DIM,
+  ", the Neyman variance estimate is ", ATE_DIM_VAR,
+  ", and the 95% CI for the DIM ATE estimate is [", ATE_DIM_CILOWER, ", ", ATE_DIM_CIUPPER, "].",
+  sep = ""
+)
+```
+
+Having computed these baseline estimates, conduct FRT and plot the randomization distribution of estimates under the sharp null:
+
+- simulate 1,000 trials
+- during each trial, randomly reassign treatment status for each $i$ using a Bernoulli trial with $p = 0.7$ (same as 'actual' experiment we are investigating!)
+- during each trial, compute observed outcomes based on reassigned treatment (What does this mean when the sharp null is $\tau_i = 0, \forall i$?)
+- during each trial, compute the DIM ATE estimate
+- plot the distribution of the estimates using a density plot and add vertical lines for:
+  - the DIM ATE estimate from the 'observed' data originally simulated above
+  - the corresponding 95% CI bounds derived from the Neyman variance estimator above
+  - the 2.5th and 97.5th percentile values of the ATE estimates simulated under the sharp null
+
+```{r frt-plot}
+# set seed for reproducibility
+set.seed(42)
+
+# initialize objects for loop
+N_BOOTS <- 1000
+frt <- data.frame(estimates = rep(NA, N_BOOTS))
+
+# conduct Fisher's randomization test
+for (i in 1:N_BOOTS) {
+  # randomly assign treatment status for iteration i
+  treat <- ...
+
+  # compute DIM ATE estimate for iteration i
+  frt$estimates[i] <- ...
+}
+
+# plot distribution of estimates under sharp null
+ggplot(
+  data = frt,
+  aes(x = estimates)
+) +
+  geom_density(linetype = "dashed") +
+  geom_vline(
+    xintercept = ATE_DIM,
+    color = "red"
+  ) +
+  annotate(
+    "text",
+    x = ATE_DIM,
+    y = 0.1,
+    label = "Observed DIM ATE Estimate",
+    angle = 90,
+    vjust = -0.5,
+    hjust = -0.5,
+    color = "red"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM_CILOWER,
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM_CIUPPER,
+    color = "red",
+    linetype = "dashed"
+  ) +
+  geom_vline(
+    xintercept = quantile(frt$estimates, ...),
+    linetype = "dashed"
+  ) +
+  geom_vline(
+    xintercept = quantile(frt$estimates, ...),
+    linetype = "dashed"
+  ) +
+  labs(
+    title = "Distribution of DIM ATE Estimates Under Sharp Null & Observed Estimate",
+    x = "DIM ATE Estimates",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+**Looks clean, but what does it mean? Briefly interpret the results of the FRT that you just conducted by discussing which hypothesis was tested, if you can reject it or not and why, and what that tells you about the individualistic treatment effects and the average treatment effect in your sample?**
+
+*Response: The hypothesis tested is Fisher's sharp null of no treatment effect whatsoever, which states that not even a single $i$ experienced a treatment effect. Based on our resampling results, we can reject the sharp null because the DIM ATE estimate computed based on the 'observed' data falls far outside the critical values of the distribution of ATE estimates under the sharp null. This suggests that there is at least one unit $i$ in the sample which experienced a treatment effect. Given how much larger the ATE estimate is than the critical value of the simulated distribution, we may infer that there are either many units $i$ that experienced an effect or, alternatively, that one or a few units experienced particularly large effects. Strictly speaking, however, this does not tell us anything about the statistical significance of the average treatment effect estimate in relation to the weak null, as FRT leads to anti-conservative inference for the weak null. (The confidence interval of the DIM ATE estimate itself, of course, reveals that the estimate is significant in relation to the weak null as well, though.)*
+
+A few things to keep in mind about FRT are that (1) it works well for complex designs and small samples but (2) is a test for a very specific hypothesis, which (3) means that we have to be careful in its interpretation, as just because we reject the sharp null does not mean we necessarily reject the weak null too! Since we are rarely ever interested in detecting if there is an effect on any individual unit $i$, randomization inference that focuses on the weak null hypothesis of no *average* treatment effect is generally more relevant to us. This is were bootstrapping comes in.
+
+## EXERCISE: Bootstrapping
+
+Just like FRT, bootstrapping is a resampling technique that allows us to construct confidence intervals via simulated randomization and without any analytical variance estimation. It comes in a number of quite different flavors (including, for example, Jackknife and Wild Bootstrap), but we'll focus on a fairly vanilla bootstrap algorithm for this illustrative exercise. Importantly, in contrast to FRT, bootstrapping does not rely on a sharp null but instead lets us compute confidence intervals directly for our point estimates, including ATE estimates. That is, bootstrapping allows us to construct CIs for the average treatment effect estimate without having to rely on analytical variance estimators. This makes it more widely applicable than FRT, and it is especially useful for statistical inference when using complex estimators that do not have analytical variance formulas or when we are unsure about the performance of those analytical variance estimators in our specific context.
+
+The basic logic underpinning bootstrapping is that *if we knew* the distribution of the data in the population, we could resample from that population data and create a distribution of the estimate of interest from those resampled data. Since we, of course, do not know the population distribution in practice, we instead rely on the assumption that the empirical distribution of the data in our sample can be used to approximate this population distribution. In other words, we bootstrap by applying *the same sampling strategy* as was used to construct the sample to the sample itself, thus creating 'new' samples that vary stochastically from the empirical sample we have, but approximate the same population distribution that we are interested in. Although any arbitrary sample size for the redrawn samples can theoretically be used, it is most efficient to draw samples of the same size as the original sample via sampling *with* replacement.
+
+Let's illustrate this by implementing a bootstrap algorithm to compute the 95% CI for the DIM ATE estimate we computed above:
+
+- simulate 1,000 trials
+- during each trial, sample $N$ units with replacement from the original data
+- during each trial, extract treatment and outcome values vectors based on sampled units
+- during each trial, estimate the ATE using the DIM estimator on the bootstrapped vectors
+- use the bootstrap distribution of ATE estimates to compute $95\%$ CIs for the observed ATE estimate via ...
+  - ... the percentile method (i.e., use the 2.5th and 97.5th percentiles of the bootstrap distribution as CI bounds)
+  - ... the normal approximation $\hat\tau_{DIM} \pm z_{97.5} \cdot SD_{boot}$
+
+That's it ... it's really that simple! Before implementing this bootstrap algorithm, think about the following:
+
+**Why do we need to sample *with* replacement here?**
+
+*Response: We need to sample with replacement because otherwise we would simply draw the exact same sample over and over again if we draw $N$ units, leading to a lack of variation that we can use to estimate the sampling distribution!*
+
+```{r bootstrap-implementation}
+# set seed for reproducibility
+set.seed(42)
+
+# initialize objects for loop
+B <- 1000
+bootstrap <- data.frame(estimates = rep(NA, B))
+
+# conduct Fisher's randomization test
+for (b in 1:B) {
+  # randomly sample N units with replacement for iteration b
+  indices <- ...
+
+  # sample treatment and outcome vectors for iteration b
+  D <- ...
+  Y <- ...
+
+  # compute DIM ATE estimate for iteration b
+  bootstrap$estimates[b] <- ...
+}
+
+# compute CI using percentile method
+ATE_DIM_CI_PERC <- quantile(
+  x = bootstrap$estimates,
+  probs = c(..., ...)
+)
+
+# compute CI using normal approximation
+ATE_DIM_CI_NORM <- c(
+  ...,
+  ...
+)
+
+# print results to console
+cat(
+  "The 95% CI for the DIM ATE estimate derived analytically is [", ATE_DIM_CILOWER, ", ", ATE_DIM_CIUPPER, "], ",
+  "derived using the percentile method is [", ATE_DIM_CI_PERC[1], ", ", ATE_DIM_CI_PERC[2], "], ",
+  "and derived using the normal approximation is [", ATE_DIM_CI_NORM[1], ", ", ATE_DIM_CI_NORM[2], "].",
+  sep = ""
+)
+
+# plot bootstrap distribution of ATE estimates
+ggplot(
+  data = bootstrap,
+  aes(x = estimates)
+) +
+  geom_density(linetype = "dashed") +
+  geom_vline(
+    xintercept = 0,
+    color = "red",
+    linetype = "dashed"
+  ) +
+  annotate(
+    "text",
+    x = 0,
+    y = 0.1,
+    label = "No Effect",
+    angle = 90,
+    vjust = -0.5,
+    hjust = 0,
+    color = "red"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM,
+    color = "black"
+  ) +
+  annotate(
+    "text",
+    x = ATE_DIM,
+    y = 0.1,
+    label = "Observed DIM ATE Estimate",
+    angle = 90,
+    vjust = -0.5,
+    hjust = 0.25,
+    color = "black"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM_CILOWER,
+    color = "black",
+    linetype = "solid"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM_CIUPPER,
+    color = "black",
+    linetype = "solid"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM_CI_PERC[1],
+    color = "blue",
+    linetype = "dashed"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM_CI_PERC[2],
+    color = "blue",
+    linetype = "dashed"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM_CI_NORM[1],
+    color = "green",
+    linetype = "dashed"
+  ) +
+  geom_vline(
+    xintercept = ATE_DIM_CI_NORM[2],
+    color = "green",
+    linetype = "dashed"
+  ) +
+  xlim(c(-1, 8)) +
+  labs(
+    title = "Bootstrap Distribution of DIM ATE Estimates & Observed Estimate + CIs",
+    x = "DIM ATE Estimates",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+Of course in this specific case, the value of bootstrapping is limited because computing the analytical variance estimate and, thus, CIs is straightforward. However, in more complex designs or when using more complex estimators without analytical variance formulas, bootstrapping can be a powerful tool for statistical inference.
